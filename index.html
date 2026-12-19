@@ -1,16 +1,19 @@
 <!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#fff9ed"><title>脆脆星球 · CRUNCHY WORLD</title>
 <style>
-*{box-sizing:border-box}body{margin:0;background:linear-gradient(125deg,#fff1d6,#fee4ea 42%,#e3ddff);height:100vh;height:100dvh;display:grid;place-items:center;overflow:hidden;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom);overscroll-behavior:none}canvas{display:block;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;background:#fff9ed;box-shadow:0 10px 50px #61315119}#toast{position:fixed;top:45%;max-width:80%;color:white;background:#42283fd9;border-radius:20px;font:15px sans-serif;padding:12px 22px;pointer-events:none}#toast:empty{display:none}@media(min-width:540px){canvas{border-radius:24px}}
+*{box-sizing:border-box}body{margin:0;background:linear-gradient(125deg,#fff1d6,#fee4ea 42%,#e3ddff);height:100vh;height:100dvh;display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr);place-items:center;overflow:hidden;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom);overscroll-behavior:none}canvas{display:block;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;background:#fff9ed;cursor:pointer;box-shadow:0 10px 50px #61315119}#toast{position:fixed;top:45%;max-width:80%;color:white;background:#42283fd9;border-radius:20px;font:15px sans-serif;padding:12px 22px;pointer-events:none}#toast:empty{display:none}@media(min-width:540px){canvas{border-radius:24px}}
 </style></head><body><canvas aria-label="脆脆星球游戏"></canvas><div role="status" id="toast"></div><script>
 'use strict';
 const view=document.querySelector('canvas'),notice=document.querySelector('#toast')
+
+let ww,hh,desktop
 function resize(){
  const css=getComputedStyle(document.body),h=document.body.clientHeight-parseFloat(css.paddingTop)-parseFloat(css.paddingBottom)
- const w=Math.min(innerWidth,h*360/570,490)
- view.style.width=w+'px';view.style.height=Math.min(w*2.24,h)+'px'
+ const width=document.documentElement.clientWidth;desktop=width>=780&&width/h>1.02
+ const w=desktop?Math.min(width-40,(h-30)*760/598,1180):Math.min(width,h*360/570,510)
+ view.style.width=w+'px';view.style.height=(desktop?w*598/760:Math.min(w*2.24,h))+'px'
+ ww=view.clientWidth;hh=view.clientHeight
 }
-resize();addEventListener('resize',resize)
-const ww=view.clientWidth,hh=view.clientHeight
+resize()
 let first=true,timer,ctx
 const fingers=new Map(),events={},cache=new Map()
 function unlock(){
@@ -47,7 +50,7 @@ const wx={
  createCanvas(){if(first){first=false;return view}return document.createElement('canvas')},
  createOffscreenCanvas({width,height}){const n=document.createElement('canvas');n.width=width;n.height=height;return n},
  createImage(){const i=new Image();Object.defineProperty(i,'src',{set(path){i.setAttribute('src',resources[path]||path)},get(){return i.getAttribute('src')}});return i},
- getWindowInfo:()=>({windowWidth:ww,windowHeight:hh,pixelRatio:Math.min(devicePixelRatio*ww/360,2.5)}),
+ getWindowInfo:()=>({windowWidth:ww,windowHeight:hh,pixelRatio:Math.min(devicePixelRatio*ww/(desktop?760:360),2.5)}),
  getMenuButtonBoundingClientRect:()=>({bottom:2}),
  getStorageSync(k){if(temp.has(k))return JSON.parse(temp.get(k));try{return JSON.parse(localStorage.getItem(storeKey+k))}catch{return null}},
  setStorageSync(k,v){const str=JSON.stringify(v);try{localStorage.setItem(storeKey+k,str);temp.delete(k)}catch{temp.set(k,str);this.showToast({title:'存储不可用，本次进度仅临时保留'})}},
@@ -72,12 +75,18 @@ module.exports={"face":"PHN2ZyB3aWR0aD0iMjIwIiBoZWlnaHQ9IjE2OCIgeG1sbnM9Imh0dHA6
 "game":function(module,exports,require){
 // One visible canvas. All hit boxes use the same logical coordinates as paint.
 const screen=wx.createCanvas(),c=screen.getContext('2d')
-const info=wx.getWindowInfo?wx.getWindowInfo():wx.getSystemInfoSync()
-const ratio=Math.min(info.pixelRatio||1,2.5),unit=info.windowWidth/360
-const top=Math.max(info.statusBarHeight||0,(wx.getMenuButtonBoundingClientRect&&wx.getMenuButtonBoundingClientRect().bottom)||40)+6
-const H=(Math.min(info.windowHeight,info.safeArea?info.safeArea.bottom:info.windowHeight)-top)/unit
-screen.width=Math.round(info.windowWidth*ratio);screen.height=Math.round(info.windowHeight*ratio)
-c.setTransform(unit*ratio,0,0,unit*ratio,0,top*ratio)
+let ratio,unit,top,H,W,ox=0,oy=0
+function layout(){
+ W=desktop?760:360;unit=ww/W;top=8*unit;H=hh/unit-8
+ ratio=Math.min(devicePixelRatio||1,2.5)
+ screen.width=Math.round(ww*ratio);screen.height=Math.round(hh*ratio)
+ c.setTransform(unit*ratio,0,0,unit*ratio,0,top*ratio)
+}
+layout()
+function origin(x,y){
+ c.translate(x-ox,y-oy);ox=x;oy=y
+}
+function right(y=0){origin(390,y)}
 const nav=require("nav"),stack=nav.pages(),toy=require("components/squishy-canvas/squishy-canvas")
 const routes={
  'pages/home/home':require("pages/home/home"),
@@ -144,7 +153,7 @@ nav.open=({url,events={}},replace)=>{
  page.getOpenerEventChannel=()=>({emit:k=>events[k]&&events[k]()})
  if(page.onLoad)page.onLoad(q)
  if(page.key==='challenge'){
-  const w=Math.min(334,Math.floor((H-207)*340/486)),h=Math.round(w*486/340)
+  const w=Math.min(334,Math.floor((H-(desktop?104:207))*340/486)),h=Math.round(w*486/340)
   layer(page,'board',180-w/2,92,w,h)
   layer(page,'now',15,99+h,40,40);layer(page,'next',189,99+h,40,40)
  }
@@ -184,7 +193,7 @@ function touch(e,type){
  }else if(type==='touchcancel')gesture=null
  else if(t&&g.id===t.identifier){
   const dy=g.y-t.clientY
-  if(b&&b.slide)b.fn(t.clientX)
+  if(b&&b.slide)b.fn(t.clientX-b.dx)
   else if(Math.abs(dy)>6||g.drag){g.drag=true;p.scroll=Math.min(p.max,Math.max(0,g.scroll+dy))}
   if(type==='touchend'){
    gesture=null
@@ -209,7 +218,7 @@ function label(s,x,y,size=14,color=ink,bold=false,max=335){
  c.font=(bold?'bold ':'')+size+'px sans-serif';c.textBaseline='middle';c.textAlign='center';c.fillStyle=color
  c.fillText(String(s),x,y,max)
 }
-function hit(x,y,w,h,fn,opts){buttons.push({x,y,w,h,fn,...opts})}
+function hit(x,y,w,h,fn,opts){buttons.push({x:x+ox,y:y+oy,w,h,dx:ox,fn,...opts})}
 function btn(x,y,w,h,s,color,fn,size=14,on=false){
  if(on)box(x,y+3,w,h,ink)
  box(x,y,w,h,color,14,on?1.8:0)
@@ -328,19 +337,27 @@ function icon(i,x,y,w,t){
  c.restore()
 }
 function front(d){
- const t=reduce?0:(performance.now()/1000)%8,h=Math.max(175,Math.min(262,(H-164)/2))
+ const t=reduce?0:(performance.now()/1000)%8,h=desktop?247:Math.max(175,Math.min(262,(H-164)/2))
+ if(desktop){
+  label('C R U N C H Y   W O R L D',180,108,14,muted,true)
+  label('脆脆星球',180,172,47,'#ffc5bd',true)
+  label('脆脆星球',180,168,47,ink,true)
+  label(d.caption,180,219,17,muted)
+  c.save();c.translate(180,348);c.scale(1.86,1.86);c.translate(-282,-55)
+ }else{
  label('C R U N C H Y   W O R L D',98,19,11,muted,true)
  label('脆脆星球',97,56,31,'#ffc5bd',true)
  label('脆脆星球',97,53,31,ink,true)
  label(d.caption,105,88,14,muted)
+ }
  c.save();c.translate(282,55+3*Math.sin(t*Math.PI/2));c.rotate(.043*Math.sin(t*Math.PI/2))
  c.scale(.59,.59);c.translate(-110,-84)
  const blink=reduce?0:Math.max(0,1-Math.abs((performance.now()/1000%(d.phase==='night'?8:5.7))-5.04)/.14)
  c.translate(110,84);c.scale(d.squish?1.09:1,d.squish?.71:1);c.translate(-110,-84)
  scene('orbit');scene('face',110,74,0,1,1-.93*blink);c.restore()
  label(d.phase==='night'?'☾':d.phase==='morning'?'☀':'✦',311,10,17,d.phase==='night'?'#8165ae':'#efb74d')
- hit(218,0,138,106,()=>p.bounce())
- if(d.bubble){fizz(206,38+4*Math.sin(t*Math.PI),14);hit(184,14,44,47,()=>p.pop())}
+ if(!desktop)hit(218,0,138,106,()=>p.bounce())
+ if(d.bubble){fizz(206,38+4*Math.sin(t*Math.PI),14);if(!desktop)hit(184,14,44,47,()=>p.pop())}
  if(d.stars){
   if(!p.starsAt)p.starsAt=performance.now()
   for(let j=0;j<5;j++){
@@ -349,6 +366,11 @@ function front(d){
   }
   c.globalAlpha=1
  }else p.starsAt=0
+ if(desktop){
+  c.restore();hit(35,255,280,190,()=>d.bubble?p.pop():p.bounce())
+  label('✧　慢慢捏，慢慢开心　✧',180,477,15,muted)
+  right(-80)
+ }
  d.entries.forEach((v,i)=>{
   const x=11+i%2*174,y=116+Math.floor(i/2)*(h+13)
   btn(x,y,163,h,'',v.color,()=>open(v.url),14,true)
@@ -358,19 +380,19 @@ function front(d){
   label(d.stats[i],x+(i===3?62:81),y+h-21,11,ink,true,108)
   if(i===3){box(x+105,y+h-24,33,5,'#d7c7ec');if(d.percent)box(x+105,y+h-24,33*d.percent/100,5,'#9571cf')}
  })
- label('✧　慢慢捏，慢慢开心　✧',180,2*h+151,12,muted)
+ if(!desktop)label('✧　慢慢捏，慢慢开心　✧',180,2*h+151,12,muted)
  if(!reduce&&!sleep&&!p.animTimer){
   const owner=p
   owner.animTimer=setTimeout(()=>{owner.animTimer=null;if(p===owner&&!sleep)invalidate()},33)
  }
- return 164+h*2
+ return desktop?H:164+h*2
 }
 function mood(d){
- head('今日情绪碎碎机')
+ if(desktop)origin(10,100);head('今日情绪碎碎机')
  label('今天感觉怎么样？',107,73,21,ink,true)
  label('选个心情，扭一颗未知的捏捏。',108,103,13,muted)
- image('rainbow',252,44,77,51)
- btn(245,98,102,27,'我的收藏 →',purple,()=>open(album),13)
+ if(!desktop)image('rainbow',252,44,77,51)
+ btn(245,desktop?73:98,102,27,'我的收藏 →',purple,()=>open(album),13)
  d.moods.forEach((m,i)=>{
   const x=12+i%2*173,y=136+Math.floor(i/2)*79
   btn(x,y,162,67,'',m.color,()=>p.pick({detail:m}),14,true)
@@ -378,26 +400,32 @@ function mood(d){
   label(m.desc,x+81,y+46,13)
  })
  
- box(12,378,336,215,'#fff1cc',22,2)
- paper('dots',13,379,334,213,24,21)
- c.save();box(13,379,334,213,'#0000',21);c.clip()
- for(let j=379;j<592;j+=74)image('stripe',13,j,82,74)
+ if(desktop){
+  right(-191)
+  image('rainbow',118,276,124,82)
+  label('选好心情，转动旋钮试试吧',180,635,15,muted)
+ }
+ box(12,378,336,235,'#fff1cc',22,2)
+ paper('dots',13,379,334,233,24,21)
+ c.save();box(13,379,334,233,'#0000',21);c.clip()
+ for(let j=379;j<612;j+=74)image('stripe',13,j,82,74)
  c.restore()
- label('心情扭蛋机',92,407,18,ink,true)
- machine(92,474,d.spinning)
- label('本轮 '+d.count+' / '+d.total,93,573,13)
- btn(174,397,159,37,'只扭袋装 · 剩 '+d.left+' 款',d.bags?pink:cream,()=>p.toggleBags(),13,d.bags)
- btn(174,444,159,37,'只扭萌萌袋 · 剩 '+d.softLeft+' 款',d.foam?mint:cream,()=>p.toggleSoft(),13,d.foam)
- label(d.choice?d.choice.name+' · 每轮不重复':'先选一种心情吧',253,505,13)
- btn(174,527,159,47,d.spinning?'惊喜出炉中…':'扭一颗 →',d.choice?yellow:'#eadfcc',()=>p.next(),16,true)
- hit(36,415,112,138,()=>p.next());if(d.spinning)invalidate()
- return 609
+ label('心情扭蛋机',92,403,16,ink,true)
+ machine(92,489,d.spinning)
+ label('本轮 '+d.count+' / '+d.total,93,590,13)
+ btn(174,405,159,37,'只扭袋装 · 剩 '+d.left+' 款',d.bags?pink:cream,()=>p.toggleBags(),13,d.bags)
+ btn(174,452,159,37,'只扭萌萌袋 · 剩 '+d.softLeft+' 款',d.foam?mint:cream,()=>p.toggleSoft(),13,d.foam)
+ label(d.choice?d.choice.name+' · 每轮不重复':'先选一种心情吧',253,513,13)
+ btn(174,535,159,47,d.spinning?'惊喜出炉中…':'扭一颗 →',d.choice?yellow:'#eadfcc',()=>p.next(),16,true)
+ hit(36,429,112,138,()=>p.next());if(d.spinning)invalidate()
+ return desktop?H:627
 }
 function squish(d){
- head(d.choice.toy)
+ if(desktop)origin(10,70);head(d.choice.toy)
  const t=p.toy,s=t.data
  label(d.choice.name+'  ·  CRUNCHY WORLD',180,59,13,muted)
  let y=board('peach','#ffedc6')+9
+ if(desktop){right();icon(0,180,131,145,0);y=221}
  label(s.hint,139,y+16,13,ink,false,245)
  btn(270,y,76,33,s.muted?'声音关':'声音开',cream,()=>t.toggleSound(),13)
  y+=46
@@ -417,7 +445,14 @@ function challenge(d){
  label('本局 '+d.score,87,52,15,ink,true)
  label('最高分 '+d.best,263,52,15,muted,true)
  btn(12,66,336,21,d.note||(d.crown?'♛ 烘焙大满贯':'♛ 6万分 · 合成 '+d.count+'/120 · 连击 '+d.peak+'/6'),purple,null,12)
- const y=board('board','#ffebcb')+5
+ let y=board('board','#ffebcb')+5
+ if(desktop){
+  right();icon(2,180,146,198,0)
+  label('糯叽叽烘焙屋',180,256,26,ink,true)
+  label('S Q U I S H   M E R G E',180,289,12,muted,true)
+  y=330
+ }
+ p.layers.now.top=p.layers.next.top=y+2
  ;[d.current,d.next].forEach((name,i)=>{
   const x=12+i*174
   box(x,y,162,45,'#fff9e6');paper('cloth',x,y,162,45,18)
@@ -429,10 +464,10 @@ function challenge(d){
  btn(12,y+88,202,24,d.rescue?'长按移除一颗 · 点此跳过':d.current==='黄金红薯'?'配红薯 · 双倍分':d.current==='彩虹麻薯'?'万能 · 配未满级普通款':d.used?'救援已用':'左右拖动 · 松手投放',cream,d.rescue?()=>p.skip():null,12)
  btn(218,y+88,129,24,'我的收藏 →',cream,()=>open(album+'?group=merge'),13)
  if(d.over){
-  buttons=[]
+  buttons=[];origin(0,0)
   const mid=H/2
-  box(0,0,360,H,'rgba(51,27,43,.42)',0)
-  box(28,mid-147,304,294,cream,25,2)
+  box(0,0,W,H,'rgba(51,27,43,.42)',0)
+  origin((W-360)/2,0);box(28,mid-147,304,294,cream,25,2)
   label('甜甜满屋',180,mid-109,23,ink,true)
   label(d.score+' 分',180,mid-56,33,'#bc4671',true)
   label('最高分 '+d.best+' · 本局合成 '+d.count+' 次',180,mid-12)
@@ -445,13 +480,14 @@ function challenge(d){
 const event=(id,key)=>({currentTarget:{dataset:{id,key}}})
 function lab(d){
  const fusion=p.key==='fusion',play=p.key==='play'
- head(fusion?'融合变异实验室':play?d.name:'史莱姆制作室')
+ if(desktop)origin(10,60);head(fusion?'融合变异实验室':play?d.name:'史莱姆制作室')
  btn(12,43,128,30,fusion?'＋ 制作新底料':'融合实验室 →',purple,()=>fusion?p.diy():p.fuse?p.fuse():p.fusion(),13)
  image('tubes',144,41,72,30);btn(220,43,128,30,'我的收藏 →',mint,()=>p.shelf(),13)
  let y=85
  if(!fusion||p.v){
   y=board('material','#f4ecff')+9
   if(play){
+   if(desktop){right();icon(1,180,136,158,0);y=246}
    label(d.hint+' · 已戳 '+d.pops+' 次',180,y+16)
    sound(y+43)
    label(d.recipe,180,y+104,13,muted)
@@ -463,6 +499,7 @@ function lab(d){
   box(13,y+37,334,8,'#e9ddec');box(13,y+37,Math.max(1,3.34*d.percent),8,'#a685dc')
   sound(y+54);y+=99
   if(d.ready){
+   if(desktop){right();icon(3,180,135,166,6);y=246}
    label(d.found,180,y+13,16,ink,true)
    const owner=p
    btn(12,y+36,336,41,d.title+(d.saved?'':'  ✎'),'#fff',()=>{if(!d.saved)wx.showModal({title:'给作品命名',editable:true,placeholderText:d.title,success:r=>{
@@ -472,6 +509,10 @@ function lab(d){
    btn(186,y+91,162,43,fusion?'再次融合':'再做一只',pink,()=>p.another(),15,true)
    return y+151
   }
+ }
+ if(desktop){
+  if(fusion&&!p.v){icon(1,180,220,235,0);label('选择两只作品，看看会融合出什么',180,356,15,muted)}
+  right();y=40
  }
  if(fusion){
   label(d.items.length<2?'先制作并保存两只史莱姆':'挑选两只史莱姆 · 已选 '+d.selected.length+'/2',180,y+20,16,ink,true)
@@ -518,7 +559,7 @@ function stamp(m,x,y){
  c.save();c.globalAlpha=m.open?1:.25;c.drawImage(n,x+5,y+1,92,69);c.restore()
 }
 function collection(d){
- head('我的收藏')
+ if(desktop)origin(200,0);head('我的收藏')
  label('✦  已点亮 '+d.found+' / '+d.total+'   ·   秘藏 '+d.hiddenCount+' / 6',180,58,14,muted,true)
  d.tabs.forEach((m,i)=>btn(11+i*114,80,109,39,m.name+' '+m.count+'/'+m.total,[pink,mint,purple][i],()=>{p.scroll=0;p.tab(event(m.id))},12,d.group===m.id))
  let y=135
@@ -538,15 +579,17 @@ function collection(d){
  }
  btn(12,y,336,32,d.current.action+' →','#ffeaba',()=>p.visit())
  y+=46
+ const cols=desktop?6:3
+ if(desktop)origin(34,0)
  d.cards.forEach((m,i)=>{
-  const x=11+i%3*114,b=y+Math.floor(i/3)*135
+  const x=11+i%cols*114,b=y+Math.floor(i/cols)*135
   if(b+125<p.scroll||b>H+p.scroll)return
   btn(x,b,109,123,'',m.secret?'#ffe3c6':m.open?['#ffe1d9','#dcf6eb','#e9e0ff'][d.tabs.findIndex(t=>t.id===d.group)]:'#eee9e4',()=>{p.open({currentTarget:{dataset:{i}}});if(d.detail)p.scroll=0},13,m.open)
   stamp(m,x+3,b)
   label(m.name,x+54,b+82,14,m.open?ink:muted,true,101)
   label(m.open?m.count&&d.group==='slime'?m.count+' 只':'✓ 已点亮':m.ready?'待领取':'未点亮',x+54,b+105,12,muted)
  })
- return y+Math.ceil(d.cards.length/3)*135
+ return y+Math.ceil(d.cards.length/cols)*135
 }
 const views={home:front,mood,squishy:squish,challenge,collection,diy:lab,fusion:lab,play:lab}
 function paint(){
@@ -555,13 +598,24 @@ function paint(){
  const bg=c.createLinearGradient(0,0,0,H)
  const tones=p.key==='home'?({morning:[cream,'#fff3c9','#fffaf0'],day:[cream,'#fff2df','#ffe3dd'],dusk:[cream,'#ffded4','#fff1e2'],night:[cream,'#eee5ff','#e4e3ff','#fff4fa']})[p.data.phase]:p.key==='challenge'?['#fff8eb','#ffedcf','#ffdfb9']:p.key==='mood'?[cream,'#fff4dd','#ffe5d7']:[cream,cream]
  tones.forEach((v,i)=>bg.addColorStop(i/(tones.length-1),v))
- c.fillStyle=bg;c.fillRect(0,-top/unit,360,H+top/unit+5)
- c.translate(0,-p.scroll)
+ c.fillStyle=bg;c.fillRect(0,-top/unit,W,H+top/unit+5)
+ ox=oy=0;c.translate(0,-p.scroll);if(desktop)origin(10,0)
  p.max=Math.max(0,views[p.key](p.data)-H)
  c.restore()
  if(p.scroll>p.max){p.scroll=p.max;invalidate()}
- if(p.max>1)box(356,p.scroll*H/(H+p.max),3,H*H/(H+p.max),'#cdbabd')
+ if(p.max>1)box(W-4,p.scroll*H/(H+p.max),3,H*H/(H+p.max),'#cdbabd')
 }
+addEventListener('resize',()=>{
+ if(gesture)touch({touches:[],changedTouches:[]},'touchcancel')
+ fingers.clear();resize();layout()
+ for(const page of stack){
+  page.scroll=0
+  if(page.key!=='challenge')continue
+  const w=Math.min(334,Math.floor((H-(desktop?104:207))*340/486))
+  Object.assign(page.layers.board,{width:w,height:Math.round(w*486/340),left:180-w/2})
+ }
+ invalidate()
+})
 nav.open({url:'/pages/home/home'})
 
  view.addEventListener('wheel',e=>{p.scroll=Math.min(p.max,Math.max(0,p.scroll+e.deltaY));invalidate()})
