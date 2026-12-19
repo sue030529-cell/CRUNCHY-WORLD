@@ -16,35 +16,86 @@ function resize(){
 resize()
 let first=true,timer,ctx
 const fingers=new Map(),events={},cache=new Map()
+const safariAudio=/AppleWebKit/.test(navigator.userAgent)&&!/Chrome|Chromium|Edg|CriOS|FxiOS/.test(navigator.userAgent)
+let nativeMode=false,blockedAt=0
+function blocked(){
+ if(Date.now()-blockedAt<4000)return
+ blockedAt=Date.now()
+ wx.showToast({title:'播放受限，请检查标签页静音与网站声音权限'})
+}
 function unlock(){
  const AudioEngine=window.AudioContext||window.webkitAudioContext
+ if(nativeMode)return
  try{
-  if(AudioEngine&&(!ctx||ctx.state==='closed')){ctx=new AudioEngine();cache.clear()}
-  if(ctx&&ctx.state!=='running')ctx.resume().catch(()=>{})
- }catch(e){console.warn('音频初始化失败',e)}
+  if(!AudioEngine){nativeMode=true;return}
+  if(!ctx||ctx.state==='closed'){ctx=new AudioEngine();cache.clear()}
+  if(ctx.state!=='running'){
+   const resuming=ctx.resume()
+   if(resuming)resuming.catch(()=>{})
+   const prime=ctx.createBufferSource()
+   prime.buffer=ctx.createBuffer(1,1,ctx.sampleRate)
+   prime.connect(ctx.destination);prime.start(0)
+  }
+ }catch(e){nativeMode=true}
+}
+view.addEventListener('click',unlock)
+view.addEventListener('mousedown',unlock)
+// All included clips are 16-bit mono PCM. Start synchronously during the gesture.
+function pcm(path){
+ if(cache.has(path))return cache.get(path)
+ const raw=atob(resources[path].split(',')[1])
+ const bytes=new DataView(Uint8Array.from(raw,ch=>ch.charCodeAt(0)).buffer)
+ if(raw.slice(36,40)!=='data'||bytes.getUint16(20,true)!==1||bytes.getUint16(22,true)!==1||bytes.getUint16(34,true)!==16)throw Error('Unsupported WAV')
+ const length=bytes.getUint32(40,true)/2
+ const buffer=ctx.createBuffer(1,length,bytes.getUint32(24,true))
+ const samples=buffer.getChannelData(0)
+ for(let i=0;i<length;i++)samples[i]=bytes.getInt16(44+i*2,true)/32768
+ cache.set(path,buffer)
+ return buffer
 }
 function audio(){
- let src,current,serial=0
+ let src,current,serial=0,element,mediaPath
  return {
  volume:1,playbackRate:1,onError(f){this.fail=f},
- get paused(){return !current},get src(){return src},set src(v){src=v},
- stop(){serial++;if(current){current.stop();current=null}},destroy(){this.stop()},
+ get paused(){return !current&&(!element||element.paused)},get src(){return src},set src(v){src=v},
+ stop(){serial++;if(current){current.stop();current=null}if(element)element.pause()},
+ destroy(){this.stop();element=null;mediaPath=null},
  async play(){
   this.stop();const id=serial,path=src.replace(/^\//,'')
-  if(!ctx){wx.showToast({title:'浏览器音频不可用'});return}
+  const fallback=()=>{
+   if(id!==serial||document.hidden)return
+   try{
+    if(!element)element=new Audio()
+    if(mediaPath!==path){element.src=resources[path];mediaPath=path}
+    else element.currentTime=0
+    element.volume=Math.min(1,this.volume);element.playbackRate=this.playbackRate
+    const playing=element.play()
+    if(playing)playing.catch(e=>{if(id===serial&&e.name!=='AbortError')blocked()})
+   }catch(e){blocked()}
+  }
+  if(!ctx||nativeMode||ctx.state==='closed')return fallback()
   try{
-   if(!cache.has(path)){
-    const bytes=Uint8Array.from(atob(resources[path].split(',')[1]),s=>s.charCodeAt(0))
-    cache.set(path,ctx.decodeAudioData(bytes.buffer))
+   let sample
+   if(safariAudio)sample=pcm(path)
+   else{
+    if(!cache.has(path)){
+     const bytes=Uint8Array.from(atob(resources[path].split(',')[1]),s=>s.charCodeAt(0))
+     cache.set(path,ctx.decodeAudioData(bytes.buffer))
+    }
+    sample=await cache.get(path)
    }
-   const sample=await cache.get(path)
    if(id!==serial||document.hidden)return
    const sound=current=ctx.createBufferSource(),gain=ctx.createGain()
    gain.gain.value=this.volume;sound.playbackRate.value=this.playbackRate;sound.buffer=sample
    sound.connect(gain);gain.connect(ctx.destination)
    sound.onended=()=>{if(current===sound)current=null;gain.disconnect()}
-   sound.start()
-  }catch(e){cache.delete(path);console.warn(path,e);if(this.fail)this.fail(e)}
+   sound.start(0)
+   if(ctx.state!=='running')setTimeout(()=>{
+    if(current===sound&&ctx.state!=='running'&&id===serial){
+     sound.stop();current=null;fallback()
+    }
+   },220)
+  }catch(e){cache.delete(path);current=null;fallback()}
  }}
 }
 const storeKey='cw.web.1.',temp=new Map()
@@ -62,6 +113,7 @@ const wx={
  showToast({title}){notice.textContent=title;clearTimeout(timer);timer=setTimeout(()=>notice.textContent='',1800)},
  onHide:f=>events.hide=f,onShow:f=>events.show=f,onTouchStart:f=>events.down=f,onTouchEnd:f=>events.up=f,onTouchMove:f=>events.move=f,onTouchCancel:f=>events.cancel=f
 }
+if(safariAudio)nativeMode=wx.getStorageSync('nativePlayback')===true
 view.addEventListener('touchend',unlock,{passive:true})
 document.addEventListener('visibilitychange',()=>{fingers.clear();events[document.hidden?'hide':'show']()})
 for(const type of ['down','move','up','cancel'])view.addEventListener('pointer'+type,e=>{
@@ -378,6 +430,15 @@ function front(d){
  if(desktop){
   c.restore();hit(35,255,280,190,()=>d.bubble?p.pop():p.bounce())
   label('✧　慢慢捏，慢慢开心　✧',180,477,15,muted)
+  btn(106,508,148,35,'♫  声音测试',cream,()=>{
+   if(safariAudio){
+    nativeMode=!nativeMode
+    if(!nativeMode)unlock()
+    wx.setStorageSync('nativePlayback',nativeMode)
+   }
+   listen('assets/merge/combo.wav',.64)
+   wx.showToast({title:safariAudio?(nativeMode?'已切换到备用播放':'已切换到标准播放'):'正在试听音效'})
+  },13,true)
   right(-80)
  }
  d.entries.forEach((v,i)=>{
