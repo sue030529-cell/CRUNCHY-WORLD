@@ -405,7 +405,18 @@ function mood(d){
  d.moods.forEach((m,i)=>{
   const x=12+i%2*173,y=136+Math.floor(i/2)*79
   btn(x,y,162,67,'',m.color,()=>p.pick({detail:m}),14,true)
-  label((d.choice&&d.choice.name===m.name?'✓ ':m.icon+' ')+m.name,x+81,y+22,17,ink,true)
+  // Keep emoji fallback metrics out of the Chinese title layout on iOS.
+  const center=x+81,iconX=center-(m.name.length*17+7)/2
+  c.save()
+  c.font='18px "Apple Color Emoji","Segoe UI Emoji",sans-serif'
+  c.fillStyle=ink;c.textAlign='center';c.textBaseline='middle'
+  c.fillText(m.icon,iconX,y+22)
+  c.restore()
+  label(m.name,center+13,y+22,17,ink,true)
+  if(d.choice&&d.choice.name===m.name){
+   box(x+141,y+6,15,15,ink,8)
+   label('✓',x+148.5,y+13.5,11,cream,true)
+  }
   label(m.desc,x+81,y+46,13)
  })
  
@@ -1447,70 +1458,117 @@ module.exports={create,step,hit}
 "game/physicsEngine":function(module,exports,require){
 const levels=require("game/mergeConfig")
 const W=340,H=486,LINE=88
+const floor={},left={},right={}
+let sequence=0
 function body(level,x,y){
- return {level,x,y,r:levels[level].r,vx:0,vy:0,age:0,lock:0,angle:0,dent:0,rate:0,normal:0}
+ const r=levels[level].r
+ return {level,x,y,r,vx:0,vy:0,age:0,lock:0,angle:0,dent:0,rate:0,normal:0,
+  id:++sequence,inv:1/(r*r*(levels.rank(level)===1?1.55:1)),contacts:new Map(),quiet:0}
 }
 function impact(b,x,y,speed){
- if(speed<45 || speed<(b.hit||0))return
+ if(speed<45||speed<(b.hit||0))return
  b.hit=speed;b.normal=Math.atan2(y,x)
  b.rate=Math.min(5,speed/130)*(1+levels[b.level].bounce)
 }
-function walls(b){
- const e=levels[b.level].bounce
- if(b.y>H-b.r){
-  b.y=H-b.r
-  if(b.vy>0){impact(b,0,1,b.vy);b.vy=b.vy<35?0:-b.vy*e}
-  b.vx*=.95
+function apply(k,j){
+ const {a,b,x,y}=k
+ a.vx-=x*j*a.inv;a.vy-=y*j*a.inv
+ if(b){b.vx+=x*j*b.inv;b.vy+=y*j*b.inv}
+}
+function approach(a,b,x,y){
+ return (a.vx-(b?b.vx:0))*x+(a.vy-(b?b.vy:0))*y
+}
+// Carry support impulses across frames. Only a fresh approach can bounce or make sound.
+function contact(rows,a,b,key,x,y){
+ const prev=a.contacts.get(key),speed=approach(a,b,x,y)
+ const fresh=!prev||prev.missing>3
+ const e=Math.min(levels[a.level].bounce,levels[b?b.level:a.level].bounce)
+ if(fresh&&speed>45){
+  impact(a,x,y,speed)
+  if(b)impact(b,-x,-y,speed)
  }
- if(b.x<b.r||b.x>W-b.r){
-  const side=b.x<b.r?-1:1
-  b.x=side<0?b.r:W-b.r
-  if(side*b.vx>0){impact(b,side,0,Math.abs(b.vx));b.vx*=-e}
- }
+ const k={a,b,x,y,missing:0,mass:1/(a.inv+(b?b.inv:0)),
+  bounce:fresh&&speed>35?speed*e:0,j:prev&&!prev.missing&&!prev.bounce?prev.j*.94:0}
+ a.next.set(key,k);rows.push(k)
 }
 function solve(list,dt,merge){
+ if(!list.length)return
+ const sleeping=list.every(a=>a.quiet>=.45&&!a.lock&&a.support===list.length)
  for(const b of list){
   b.age+=dt;b.lock=Math.max(0,b.lock-dt)
   const mat=levels[b.level]
   b.rate-=(mat.damping*b.rate+(100+mat.bounce*180)*b.dent)*dt
   b.dent+=b.rate*dt
-  b.vy+=880*dt;b.vx*=mat.damping>=13?.985:.997
+  if(sleeping)continue
+  if(b.support!==list.length)b.quiet=0
+  b.ox=b.x;b.oy=b.y;b.next=new Map()
+  // Integrate the resolved velocity before adding gravity for the next contact solve.
+  // A supported stack must not be pushed into its neighbours on every step.
+  b.vx*=mat.damping>=13?.985:.997
   b.x+=b.vx*dt;b.y+=b.vy*dt
-  b.angle+=b.vx*dt/b.r*.42
-  walls(b)
+  b.vy+=880*dt
  }
- // Sweep by left edge. A consumed pair cannot appear in later contacts.
- for(let pass=0;pass<5;pass++){
-  list.sort((a,b)=>(a.x-a.r)-(b.x-b.r))
-  for(let i=0;i<list.length;i++){
-   const a=list[i]
-   if(a.dead)continue
-   for(let j=i+1;j<list.length;j++){
-    const b=list[j]
-    if(b.x-b.r>a.x+a.r+.02)break
-    if(b.dead)continue
-    const dx=b.x-a.x,dy=b.y-a.y,sum=a.r+b.r,d2=dx*dx+dy*dy
-    if(d2>(sum+.02)**2)continue
-    if(levels.result(a.level,b.level)>=0&&!a.lock&&!b.lock){
-     a.dead=b.dead=true;merge(a,b);break
-    }
-    const dist=Math.sqrt(d2),nx=dist?dx/dist:1,ny=dist?dy/dist:0
-    const massA=a.r*a.r*(levels.rank(a.level)===1?1.55:1)
-    const massB=b.r*b.r*(levels.rank(b.level)===1?1.55:1)
-    const share=massB/(massA+massB)
-    const gap=Math.max(0,sum-dist)
-    a.x-=nx*gap*share;a.y-=ny*gap*share
-    b.x+=nx*gap*(1-share);b.y+=ny*gap*(1-share)
-    const speed=(a.vx-b.vx)*nx+(a.vy-b.vy)*ny
-    if(speed>0){
-     const impulse=speed*(1+(speed<35?0:Math.min(levels[a.level].bounce,levels[b.level].bounce)))
-     a.vx-=nx*impulse*share;a.vy-=ny*impulse*share
-     b.vx+=nx*impulse*(1-share);b.vy+=ny*impulse*(1-share)
-     impact(a,nx,ny,speed);impact(b,-nx,-ny,speed)
+ if(sleeping)return
+ const rows=[],skin=.16
+ // Stable ID order prevents contact normals from flipping when left edges cross.
+ const ordered=list.slice().sort((a,b)=>(a.x-a.r)-(b.x-b.r))
+ for(let i=0;i<ordered.length;i++){
+  const first=ordered[i]
+  if(first.dead)continue
+  for(let j=i+1;j<ordered.length;j++){
+   const other=ordered[j]
+   if(other.x-other.r>first.x+first.r+skin)break
+   if(other.dead)continue
+   const a=first.id<other.id?first:other,b=a===first?other:first
+   const x=b.x-a.x,y=b.y-a.y,r=a.r+b.r
+   if(x*x+y*y>(r+skin)**2)continue
+   if(!a.lock&&!b.lock&&levels.result(a.level,b.level)>=0){
+    a.dead=b.dead=true;merge(a,b);break
+   }
+   const d=Math.hypot(x,y)
+   contact(rows,a,b,b,d?x/d:1,d?y/d:0)
+  }
+ }
+ for(const b of list){
+  if(b.dead)continue
+  if(b.y+b.r>=H-skin){contact(rows,b,null,floor,0,1);b.vx*=.78}
+  if(b.x<=b.r+skin)contact(rows,b,null,left,-1,0)
+  if(b.x+b.r>=W-skin)contact(rows,b,null,right,1,0)
+ }
+ const active=rows.filter(k=>!k.a.dead&&!(k.b&&k.b.dead))
+ for(const k of active)if(k.j)apply(k,k.j)
+ for(let pass=0;pass<12;pass++){
+  for(const k of active){
+   const {a,b,x,y}=k
+   const j=Math.max(0,k.j+(approach(a,b,x,y)+k.bounce)*k.mass)
+   apply(k,j-k.j);k.j=j
+   if(pass<7&&b){
+    const dx=b.x-a.x,dy=b.y-a.y,d=Math.sqrt(dx*dx+dy*dy)
+    const gap=a.r+b.r-d
+    if(gap>0){
+     const shift=gap*k.mass
+     a.x-=x*shift*a.inv;a.y-=y*shift*a.inv
+     b.x+=x*shift*b.inv;b.y+=y*shift*b.inv
     }
    }
-   walls(a)
   }
+  if(pass<7)for(const b of list){
+   b.x=Math.min(W-b.r,Math.max(b.r,b.x));b.y=Math.min(H-b.r,b.y)
+  }
+ }
+ for(const b of list){
+  for(const [key,k] of b.contacts)if(!b.next.has(key)&&!key.dead&&k.missing<4){
+   k.missing++;k.j=0;b.next.set(key,k)
+  }
+  b.contacts=b.next;b.next=null
+  const dx=b.x-b.ox,dy=b.y-b.oy
+  if(Math.abs(dx)>.015)b.angle+=dx/b.r*.42
+  // Allow tiny corrective impulses but never park a rolling or falling piece.
+  if(!b.quiet){b.anchorX=b.x;b.anchorY=b.y}
+  const local=Math.abs(b.x-b.anchorX)+Math.abs(b.y-b.anchorY)<.65
+  b.quiet=!b.lock&&local&&Math.abs(dx)+Math.abs(dy)<.16&&Math.abs(b.vx)+Math.abs(b.vy)<16?b.quiet+dt:0
+  b.support=list.length
+  if(b.quiet>=.45)b.vx=b.vy=0
  }
 }
 module.exports={W,H,LINE,body,solve}
