@@ -540,13 +540,14 @@ function mood(d){
   const x=12+i%2*173,y=136+Math.floor(i/2)*79
   btn(x,y,162,67,'',m.color,()=>p.pick({detail:m}),14,true)
   // Keep emoji fallback metrics out of the Chinese title layout on iOS.
-  const center=x+81,iconX=center-(m.name.length*17+7)/2
+  const center=x+81,iconWidth=21,gap=9
+  const iconLeft=center-(m.name.length*17+gap+iconWidth)/2
   c.save()
   c.font='18px "Apple Color Emoji","Segoe UI Emoji",sans-serif'
-  c.fillStyle=ink;c.textAlign='center';c.textBaseline='middle'
-  c.fillText(m.icon,iconX,y+22)
+  c.fillStyle=ink;c.textAlign='left';c.textBaseline='middle'
+  c.fillText(m.icon.replace(/\uFE0F/g,''),iconLeft,y+22,iconWidth)
   c.restore()
-  label(m.name,center+13,y+22,17,ink,true)
+  label(m.name,center+(iconWidth+gap)/2,y+22,17,ink,true,m.name.length*17)
   if(d.choice&&d.choice.name===m.name){
    box(x+141,y+6,15,15,ink,8)
    label('✓',x+148.5,y+13.5,11,cream,true)
