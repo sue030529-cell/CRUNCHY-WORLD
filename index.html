@@ -18,8 +18,10 @@ let first=true,timer,ctx
 const fingers=new Map(),events={},cache=new Map()
 function unlock(){
  const AudioEngine=window.AudioContext||window.webkitAudioContext
- if(AudioEngine&&!ctx)ctx=new AudioEngine()
- if(ctx&&ctx.state==='suspended')ctx.resume().catch(()=>{})
+ try{
+  if(AudioEngine&&(!ctx||ctx.state==='closed')){ctx=new AudioEngine();cache.clear()}
+  if(ctx&&ctx.state!=='running')ctx.resume().catch(()=>{})
+ }catch(e){console.warn('音频初始化失败',e)}
 }
 function audio(){
  let src,current,serial=0
@@ -29,7 +31,7 @@ function audio(){
  stop(){serial++;if(current){current.stop();current=null}},destroy(){this.stop()},
  async play(){
   this.stop();const id=serial,path=src.replace(/^\//,'')
-  if(!ctx)return
+  if(!ctx){wx.showToast({title:'浏览器音频不可用'});return}
   try{
    if(!cache.has(path)){
     const bytes=Uint8Array.from(atob(resources[path].split(',')[1]),s=>s.charCodeAt(0))
@@ -42,7 +44,7 @@ function audio(){
    sound.connect(gain);gain.connect(ctx.destination)
    sound.onended=()=>{if(current===sound)current=null;gain.disconnect()}
    sound.start()
-  }catch(e){console.warn(path,e)}
+  }catch(e){cache.delete(path);console.warn(path,e);if(this.fail)this.fail(e)}
  }}
 }
 const storeKey='cw.web.1.',temp=new Map()
@@ -60,12 +62,14 @@ const wx={
  showToast({title}){notice.textContent=title;clearTimeout(timer);timer=setTimeout(()=>notice.textContent='',1800)},
  onHide:f=>events.hide=f,onShow:f=>events.show=f,onTouchStart:f=>events.down=f,onTouchEnd:f=>events.up=f,onTouchMove:f=>events.move=f,onTouchCancel:f=>events.cancel=f
 }
+view.addEventListener('touchend',unlock,{passive:true})
 document.addEventListener('visibilitychange',()=>{fingers.clear();events[document.hidden?'hide':'show']()})
 for(const type of ['down','move','up','cancel'])view.addEventListener('pointer'+type,e=>{
  if(type==='down'){unlock();view.setPointerCapture(e.pointerId)}
  else if(!fingers.has(e.pointerId))return
  const b=view.getBoundingClientRect()
  const t={identifier:e.pointerId,clientX:(e.clientX-b.left)*ww/b.width,clientY:(e.clientY-b.top)*hh/b.height,force:e.pointerType==='pen'?e.pressure:0}
+ if(type==='up')unlock()
  if(type==='up'||type==='cancel')fingers.delete(e.pointerId);else fingers.set(e.pointerId,t)
  events[type]({touches:Array.from(fingers.values()),changedTouches:[t]})
 })
@@ -161,7 +165,7 @@ nav.open=({url,events={}},replace)=>{
  if(page.key==='squishy'){
   const w=Math.min(332,Math.max(230,H-226))
   page.toy=instance(toy.methods)
-  Object.assign(page.toy.data,toy.data,{choice:page.data.choice,bag:false})
+  Object.assign(page.toy.data,toy.data,{muted:!!wx.getStorageSync('moodMuted'),choice:page.data.choice,bag:false})
   page.toy.layers=page.layers
   layer(page,'peach',180-w/2,81,w,w)
   toy.lifetimes.ready.call(page.toy)
@@ -248,9 +252,14 @@ function head(title){
  label(title,178,20,19,ink,true,238)
  btn(300,3,50,32,'首页','#ffe9ce',home,13)
 }
+const cue=wx.createInnerAudioContext()
+function listen(path='assets/merge/pop.wav',volume=.32){
+ cue.src=path;cue.volume=volume;cue.play()
+}
+
 function sound(y,merge=false){
  const d=p.data
- btn(12,y,70,32,d.muted?'声音关':'声音开',purple,()=>merge?p.toggle():p.toggleSound(),13)
+ btn(12,y,70,32,d.muted?'声音关':'声音开',purple,()=>{if(merge)p.toggle();else p.toggleSound();if(!d.muted)listen('assets/merge/pop.wav',d.volume/130);else cue.stop()},13)
  const w=merge?145:190,x=94
  box(x,y+14,w,5,'#ebdbe2');box(x,y+14,Math.max(1,w*d.volume/100),5,'#ac89dd')
  box(x+w*d.volume/100-7,y+8,15,15,'white',8,1)
@@ -427,7 +436,7 @@ function squish(d){
  let y=board('peach','#ffedc6')+9
  if(desktop){right();icon(0,180,131,145,0);y=221}
  label(s.hint,139,y+16,13,ink,false,245)
- btn(270,y,76,33,s.muted?'声音关':'声音开',cream,()=>t.toggleSound(),13)
+ btn(270,y,76,33,s.muted?'声音关':'声音开',cream,()=>{t.toggleSound();wx.setStorageSync('moodMuted',s.muted);if(!s.muted)listen();else cue.stop()},13)
  y+=46
  if(s.done){
   btn(12,y,336,39,d.choice.feedback,d.choice.color,null,13);y+=48
@@ -6009,6 +6018,7 @@ module.exports=({
  onLoad(){
   this.record={bakeryHigh:1,best:0,total:0,games:0,unlocked:1,volume:55,muted:false}
   try{Object.assign(this.record,wx.getStorageSync(KEY)||{})}catch(e){console.warn(e)}
+  if(this.record.volume===0&&!this.record.muted)this.record.volume=this.record.audibleVolume||55
   const {best,volume,muted}=this.record
   this.setData({best,volume,muted,previewEnabled:levels.preview,crown:!!this.record.crown})
   this.sound=audio(volume,muted)
@@ -6157,9 +6167,10 @@ module.exports=({
  onHide(){this.hidden=true;this.pause();this.sound.stop()},
  onShow(){this.hidden=false;this.resume()},
  onUnload(){clearTimeout(this.noteTimer);this.closed=true;this.pause();this.sound.destroy()},
- toggle(){this.settings(this.data.volume,!this.data.muted)},
+ toggle(){this.settings(this.data.volume||this.record.audibleVolume||55,!this.data.muted)},
  volumeChange(e){this.settings(e.detail.value,e.detail.value===0)},
  settings(volume,muted){
+  if(this.data.volume>0)this.record.audibleVolume=this.data.volume
   Object.assign(this.record,{volume,muted});this.sound.set(volume,muted)
   this.setData({volume,muted});this.save()
  },
@@ -6366,6 +6377,7 @@ module.exports=({
   this.surprise()
  },
  bounce(){
+  if(!wx.getStorageSync("moodMuted")){if(!this.chime)this.chime=wx.createInnerAudioContext();this.chime.src="assets/merge/pop.wav";this.chime.volume=.28;this.chime.play()}
   const now=Date.now()
   this.taps=now-this.last<950?this.taps+1:1
   this.last=now
@@ -6379,7 +6391,7 @@ module.exports=({
    this.fade=setTimeout(()=>this.setData({stars:false}),930)
   }
  },
- stopTimers(){clearTimeout(this.delay);clearTimeout(this.release);clearTimeout(this.fade)},
+ stopTimers(){if(this.chime)this.chime.stop();clearTimeout(this.delay);clearTimeout(this.release);clearTimeout(this.fade)},
  onHide(){this.stopTimers();this.setData({active:false,bubble:false,squish:false,stars:false})},
  onUnload(){this.stopTimers()}
 })
@@ -6409,8 +6421,8 @@ module.exports=({
   this.setData({count:capsules.progress(),left,softLeft,foam:this.data.foam&&softLeft>0,bags:this.data.bags&&left>0})
   if(this.again){this.again=false;this.next()}
  },
- onHide(){this.visible=false;clearTimeout(this.timer);this.setData({spinning:false})},
- onUnload(){this.visible=false;clearTimeout(this.timer)},
+ onHide(){this.visible=false;clearTimeout(this.chimeTimer);if(this.dial)this.dial.stop();clearTimeout(this.timer);this.setData({spinning:false})},
+ onUnload(){this.visible=false;clearTimeout(this.chimeTimer);if(this.dial)this.dial.stop();clearTimeout(this.timer)},
  pick(e){
   if(this.data.spinning)return
   const choice=moods.find(m=>m.name===e.detail.name)
@@ -6421,6 +6433,11 @@ module.exports=({
  next(){
   const m=this.data.choice
   if(!m||this.data.spinning||!this.visible)return
+  if(!wx.getStorageSync('moodMuted')){
+   if(!this.dial)this.dial=wx.createInnerAudioContext()
+   this.dial.src='assets/merge/scatter.wav';this.dial.volume=.32;this.dial.play()
+   this.chimeTimer=setTimeout(()=>{if(this.visible){this.dial.src='assets/merge/pop.wav';this.dial.play()}},810)
+  }
   this.setData({spinning:true})
   this.timer=setTimeout(()=>{
    if(!this.visible)return
